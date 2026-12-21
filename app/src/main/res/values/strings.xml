@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DiscordKiller</string>
+    <string name="accessibility_service_label">DiscordKiller (Остановка Discord)</string>
+    <string name="accessibility_service_description">Спит 0% времени и активируется строго на несколько секунд по вашему сценарию, ярлыку или таймеру, чтобы разблокировать экран (если включено), нажать «Остановить» на экране настроек Discord и заблокировать экран обратно.</string>
+    <string name="notification_listener_label">DiscordKiller (Сброс звонка Discord)</string>
+    <string name="shortcut_kill_short">Убить Discord</string>
+    <string name="shortcut_kill_long">Принудительно остановить Discord</string>
+</resources>

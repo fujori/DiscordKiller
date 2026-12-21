@@ -1,0 +1,32 @@
+# Android / Gradle
+*.iml
+.gradle/
+.gradle-local/
+local.properties
+.idea/
+build/
+app/build/
+captures/
+
+# Local helper folders, scripts, logs & notes
+neon/
+release_artifacts/
+_bundled/
+*.ps1
+*.bak
+*.log
+*.txt
+
+# Binaries & build artifacts
+*.apk
+*.apks
+*.aab
+
+# Keystores & secrets
+keystore.properties
+*.jks
+*.keystore
+
+# OS files
+.DS_Store
+Thumbs.db

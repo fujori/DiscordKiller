@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_close_clear_cancel"
+        android:shortcutId="kill_discord_now"
+        android:shortcutLongLabel="@string/shortcut_kill_long"
+        android:shortcutShortLabel="@string/shortcut_kill_short">
+        <intent
+            android:action="com.local.discordkiller.ACTION_KILL_DISCORD"
+            android:targetClass="com.local.discordkiller.KillDiscordActivity"
+            android:targetPackage="com.local.discordkiller" />
+    </shortcut>
+</shortcuts>
