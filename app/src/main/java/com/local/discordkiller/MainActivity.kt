@@ -254,9 +254,32 @@ class MainActivity : AppCompatActivity() {
             textSize = 14.5f
             setPadding(0, px(16), 0, px(4))
             isChecked = KillerState.isAlarmEnabled(this@MainActivity)
-            setOnCheckedChangeListener { _, isChecked ->
-                if (isChecked) KillerState.scheduleNextAlarm(this@MainActivity)
-                else KillerState.cancelAlarm(this@MainActivity)
+            setOnCheckedChangeListener { buttonView, isChecked ->
+                if (!buttonView.isPressed) return@setOnCheckedChangeListener
+                if (isChecked) {
+                    val scheduled = KillerState.scheduleNextAlarm(this@MainActivity)
+                    if (!scheduled) {
+                        buttonView.isChecked = false
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Включите разрешение \"Будильники и напоминания\"",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            try {
+                                startActivity(
+                                    Intent(
+                                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                        Uri.parse("package:$packageName")
+                                    )
+                                )
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                } else {
+                    KillerState.cancelAlarm(this@MainActivity)
+                }
                 refreshUi()
             }
         }
@@ -322,8 +345,15 @@ class MainActivity : AppCompatActivity() {
                     refreshUi()
                     return@setOnClickListener
                 }
-                KillerState.scheduleOneShotTest(this@MainActivity, 10)
-                Toast.makeText(this@MainActivity, "Выключите экран! Старт через 10 с", Toast.LENGTH_LONG).show()
+                if (KillerState.isOneShotTestScheduled()) {
+                    KillerState.cancelOneShotTest(this@MainActivity)
+                    Toast.makeText(this@MainActivity, "Тест отменён", Toast.LENGTH_SHORT).show()
+                } else {
+                    val started = KillerState.scheduleOneShotTest(this@MainActivity, 10)
+                    if (started) {
+                        Toast.makeText(this@MainActivity, "Выключите экран! Старт через 10 с", Toast.LENGTH_LONG).show()
+                    }
+                }
                 refreshUi()
             }
         })

@@ -1,5 +1,7 @@
 # DiscordKiller
 
+Написал для себя приложение, может кому-то тоже будет полезным.
+
 Утилита для смартфонов и планшетов **Samsung Galaxy (One UI)**, которая автоматически отключает **Discord (`com.discord`)** вместе с активным голосовым звонком и фоновыми процессами по расписанию — **без root, без Shizuku и без вмешательства в Knox**.
 
 Поддерживаются модели серий **S, A, M, Z Fold/Flip, Tab** (One UI 4/5/6/7, Android 8–15+).
@@ -20,7 +22,7 @@
 
 ## Установка с телефона (без ПК и без ADB)
 
-1. Откройте раздел **Releases** в этом репозитории и скачайте файл **`DiscordKiller-v1.1.0-release.apk`** (или более новую версию) прямо на телефон.
+1. Откройте раздел **Releases** в этом репозитории и скачайте файл **`DiscordKiller-v1.1.1-release.apk`** (или более новую версию) прямо на телефон.
 2. Запустите скачанный APK.
 3. **Если Samsung блокирует установку:**
    - Перейдите в **Настройки → Безопасность и конфиденциальность → Автоблокировка** (Auto Blocker).
@@ -62,6 +64,13 @@
    - Через 10 секунд DiscordKiller сбросит звонок, при включённой авторазблокировке разбудит экран, выполнит «Остановить» → «ОК» и заблокирует телефон обратно.
 
 ---
+
+## Почему система предупреждает и как проверить безопасность
+
+- **Почему появляются предупреждения?** Любой свежий самоподписанный APK вне Google Play, использующий `AccessibilityService`, автоматически вызывает предупреждения **Google Play Protect** и **«Ограниченные настройки»** в Samsung / Android 13+. Это стандартная реакция системы на стороннюю автоматизацию, а не признак вируса.
+- **Проверка на VirusTotal:** перед установкой вы можете загрузить скачанный `.apk` (или проверить его `SHA-256` из описания релиза) на **VirusTotal**. Из-за использования `AccessibilityService` вне Play Store 1–2 антивирусных движка иногда дают общий эвристический флаг — это типично для подобных утилит автоматизации.
+- **Физическое отсутствие сети:** в `AndroidManifest.xml` **нет разрешения `android.permission.INTERNET`**, поэтому Android физически блокирует любой выход приложения в интернет (это легко проверить в настройках разрешений телефона или на странице анализа в VirusTotal).
+- **Открытый код:** вся логика умещается в **8 небольших Kotlin-файлов** без обфускации (`isMinifyEnabled = false`), без рекламы и без аналитики. Вы можете просмотреть код и собрать APK самостоятельно.
 
 ## Частые вопросы и безопасность
 
@@ -106,4 +115,4 @@ gradle bundleRelease
 - **Level 2 (`AccessibilityService`, optional)**: stays idle (0% background overhead) until triggered; optionally wakes the screen, enters a locally encrypted (Android Keystore AES-GCM) PIN/password, taps **Force stop → OK**, and re-locks the device.
 - **Privacy & Releases**: official builds are signed **`release`** APKs (`debuggable=false`), no `INTERNET` permission, `allowBackup="false"`, zero telemetry, published with `SHA-256` checksums. Pattern locks are not supported.
 - **Disclaimer**: created for personal automation on your own device; not affiliated with Discord Inc. or Samsung Electronics; provided "AS IS" without warranty under the MIT License.
-- **Install**: download `DiscordKiller-v1.1.0-release.apk` from **Releases**, allow restricted settings if prompted on Android 13+, enable both services + battery Unrestricted / exact alarms / overlay, and test with the built-in 10-second screen-off button.
+- **Install**: download `DiscordKiller-v1.1.1-release.apk` from **Releases**, allow restricted settings if prompted on Android 13+, enable both services + battery Unrestricted / exact alarms / overlay, and test with the built-in 10-second screen-off button.

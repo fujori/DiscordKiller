@@ -12,6 +12,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
@@ -59,6 +61,14 @@ object KillerState {
 
     @Volatile
     private var wakeLock: PowerManager.WakeLock? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var testRunnable: Runnable? = null
+
+    @Volatile
+    private var testWakeLock: PowerManager.WakeLock? = null
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -398,8 +408,14 @@ object KillerState {
         }
     }
 
-    fun scheduleNextAlarm(context: Context) {
+    fun scheduleNextAlarm(context: Context): Boolean {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
+            setAlarmEnabled(context, false)
+            appendLog(context, "Включите разрешение «Будильники и напоминания» для работы таймера ОС")
+            return false
+        }
+
         val hour = getAlarmHour(context)
         val minute = getAlarmMinute(context)
 
@@ -428,40 +444,63 @@ object KillerState {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        try {
+        return try {
             am.setAlarmClock(AlarmManager.AlarmClockInfo(cal.timeInMillis, showIntent), pi)
             setAlarmEnabled(context, true)
             val ts = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(cal.time)
             appendLog(context, "Таймер ОС включён на $ts")
-        } catch (e: SecurityException) {
+            true
+        } catch (_: SecurityException) {
             setAlarmEnabled(context, false)
-            appendLog(context, "Нет разрешения на точный таймер: ${e.message}")
+            appendLog(context, "Включите разрешение «Будильники и напоминания» для работы таймера ОС")
+            false
         }
     }
 
-    fun scheduleOneShotTest(context: Context, delaySeconds: Int = 10) {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val triggerAt = System.currentTimeMillis() + delaySeconds * 1000L
-        val pi = PendingIntent.getBroadcast(
-            context,
-            TEST_ALARM_REQUEST_CODE,
-            Intent(context, KillAlarmReceiver::class.java).apply {
-                putExtra(KillAlarmReceiver.EXTRA_ONE_SHOT_TEST, true)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val showIntent = PendingIntent.getActivity(
-            context,
-            TEST_ALARM_REQUEST_CODE + 1,
-            Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+    private fun releaseTestWakeLock() {
         try {
-            am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, showIntent), pi)
-            appendLog(context, "Запланирован тест через $delaySeconds с — выключите экран!")
-        } catch (e: SecurityException) {
-            appendLog(context, "Ошибка планирования теста: ${e.message}")
+            testWakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {
+        } finally {
+            testWakeLock = null
         }
+    }
+
+    fun isOneShotTestScheduled(): Boolean = testRunnable != null
+
+    fun cancelOneShotTest(context: Context? = null) {
+        testRunnable?.let { mainHandler.removeCallbacks(it) }
+        testRunnable = null
+        releaseTestWakeLock()
+        if (context != null) {
+            appendLog(context, "Отложенный тест отменён")
+        }
+    }
+
+    fun scheduleOneShotTest(context: Context, delaySeconds: Int = 10): Boolean {
+        val appCtx = context.applicationContext
+        if (testRunnable != null) {
+            return false
+        }
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
+        releaseTestWakeLock()
+        val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DiscordKiller:OneShotTest")
+        wl.setReferenceCounted(false)
+        try {
+            wl.acquire((delaySeconds + 5) * 1000L)
+        } catch (_: Exception) {
+        }
+        testWakeLock = wl
+
+        val r = Runnable {
+            testRunnable = null
+            releaseTestWakeLock()
+            triggerKill(appCtx, "Тест ($delaySeconds с)")
+        }
+        testRunnable = r
+        mainHandler.postDelayed(r, delaySeconds * 1000L)
+        appendLog(appCtx, "Запланирован тест через $delaySeconds с — выключите экран!")
+        return true
     }
 
     fun cancelAlarm(context: Context) {
