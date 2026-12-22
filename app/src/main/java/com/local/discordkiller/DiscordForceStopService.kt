@@ -26,7 +26,14 @@ class DiscordForceStopService : AccessibilityService() {
     private var safetyTimeoutRunnable: Runnable? = null
     private var pollUnlockRunnable: Runnable? = null
     private var settingsPollRunnable: Runnable? = null
-    private var confirmRetryDone = false
+    private var verifyConfirmRunnable: Runnable? = null
+    private var confirmRetryCount = 0
+
+    // Tracks the exact App Info "Force Stop" button clicked in step 0 so step 1 never re-clicks it
+    private var stopClickedWindowId: Int = -1
+    private var stopClickedViewId: String? = null
+    private var stopClickedBounds: Rect? = null
+    private var stopClickedAtMs: Long = 0L
 
     @Volatile
     private var confirmInProgress = false
@@ -90,30 +97,52 @@ class DiscordForceStopService : AccessibilityService() {
         pollUnlockRunnable = null
         settingsPollRunnable?.let { handler.removeCallbacks(it) }
         settingsPollRunnable = null
+        verifyConfirmRunnable?.let { handler.removeCallbacks(it) }
+        verifyConfirmRunnable = null
+    }
+
+    private fun clearStepTracking() {
+        confirmRetryCount = 0
+        confirmInProgress = false
+        stopClickedWindowId = -1
+        stopClickedViewId = null
+        stopClickedBounds = null
+        stopClickedAtMs = 0L
     }
 
     fun startSettingsPolling() {
         settingsPollRunnable?.let { handler.removeCallbacks(it) }
-        confirmRetryDone = false
-        confirmInProgress = false
+        verifyConfirmRunnable?.let { handler.removeCallbacks(it) }
+        verifyConfirmRunnable = null
+        clearStepTracking()
         val ticker = object : Runnable {
             override fun run() {
-                if (System.currentTimeMillis() > KillerState.armedUntilMsCache) return
+                if (System.currentTimeMillis() > KillerState.armedUntilMsCache) {
+                    if (KillerState.armedUntilMsCache != 0L) {
+                        val shouldRelock = KillerState.wasLockedBeforeKill(this@DiscordForceStopService)
+                        clearStepTracking()
+                        KillerState.appendLog(this@DiscordForceStopService, "Таймаут подтверждения остановки Discord")
+                        KillerState.resetArm(this@DiscordForceStopService)
+                        if (shouldRelock) {
+                            lockScreenNow()
+                        }
+                    }
+                    return
+                }
                 if (KillerState.isUnlockModeActive(this@DiscordForceStopService)) return
                 processSettingsStep()
                 if (System.currentTimeMillis() <= KillerState.armedUntilMsCache) {
-                    handler.postDelayed(this, 350L)
+                    handler.postDelayed(this, 300L)
                 }
             }
         }
         settingsPollRunnable = ticker
-        handler.postDelayed(ticker, 350L)
+        handler.postDelayed(ticker, 300L)
     }
 
     fun startAutoUnlockAndKill(sourceTag: String) {
         cancelSafetyRunnables()
-        confirmRetryDone = false
-        confirmInProgress = false
+        clearStepTracking()
 
         val safety = Runnable {
             val shouldRelock = KillerState.wasLockedBeforeKill(this)
@@ -413,45 +442,122 @@ class DiscordForceStopService : AccessibilityService() {
 
             val clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
             if (clicked) {
+                val bounds = Rect()
+                (target ?: stopNode).getBoundsInScreen(bounds)
+                stopClickedWindowId = (target ?: stopNode).windowId
+                stopClickedViewId = (target ?: stopNode).viewIdResourceName ?: stopNode.viewIdResourceName
+                stopClickedBounds = if (!bounds.isEmpty) bounds else null
+                stopClickedAtMs = System.currentTimeMillis()
                 KillerState.setStep(this, 1)
             }
         } else if (step == 1 && !confirmInProgress) {
-            val confirmNode = findConfirmDialogButton(roots) ?: return
+            // Brief settle delay after clicking Stop so One UI dialog can attach
+            if (stopClickedAtMs > 0L && System.currentTimeMillis() - stopClickedAtMs < 200L) {
+                return
+            }
+
+            val confirmNode = findConfirmDialogButton(roots)
+            if (confirmNode == null) {
+                // If dialog is not visible anymore, check if Force Stop button is now disabled (already confirmed)
+                if (stopClickedAtMs > 0L && System.currentTimeMillis() - stopClickedAtMs >= 1_200L) {
+                    if (isForceStopButtonDisabled(roots)) {
+                        finishStopAndMaybeRelock("Discord принудительно остановлен")
+                    }
+                }
+                return
+            }
+
             val target = findClickableSelfOrParent(confirmNode) ?: confirmNode
             if (!target.isEnabled) return
 
             confirmInProgress = true
-            val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            if (clicked) {
-                // Verify after 350ms that dialog closed / Stop became disabled (retry OK once if needed)
-                handler.postDelayed({
-                    if (System.currentTimeMillis() > KillerState.armedUntilMsCache) {
-                        confirmInProgress = false
-                        return@postDelayed
-                    }
-                    val checkRoots = getSettingsAndDialogRoots()
-                    val stillConfirm = findConfirmDialogButton(checkRoots)
-                    if (stillConfirm != null && !confirmRetryDone) {
-                        confirmRetryDone = true
-                        findClickableSelfOrParent(stillConfirm)
-                            ?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                        handler.postDelayed({
-                            finishStopAndMaybeRelock("Discord принудительно остановлен (повторный ОК)")
-                        }, 300L)
-                    } else {
-                        finishStopAndMaybeRelock("Discord принудительно остановлен")
-                    }
-                }, 350L)
+            confirmRetryCount = 0
+            clickConfirmAndVerify(target)
+        }
+    }
+
+    private fun clickConfirmAndVerify(target: AccessibilityNodeInfo) {
+        val useGestureFallback = confirmRetryCount >= 1
+        val bounds = Rect()
+        target.getBoundsInScreen(bounds)
+
+        val dispatched = if (!useGestureFallback) {
+            target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } else {
+            false
+        }
+
+        if (dispatched) {
+            scheduleConfirmVerification(delayMs = 420L)
+        } else if (!bounds.isEmpty) {
+            tapBoundsCenter(bounds) {
+                scheduleConfirmVerification(delayMs = 420L)
+            }
+        } else {
+            confirmInProgress = false
+        }
+    }
+
+    private fun scheduleConfirmVerification(delayMs: Long) {
+        verifyConfirmRunnable?.let { handler.removeCallbacks(it) }
+        val r = Runnable {
+            verifyConfirmRunnable = null
+            if (System.currentTimeMillis() > KillerState.armedUntilMsCache) {
+                confirmInProgress = false
+                return@Runnable
+            }
+            val checkRoots = getSettingsAndDialogRoots()
+            val stillConfirm = findConfirmDialogButton(checkRoots)
+            val stopDisabled = isForceStopButtonDisabled(checkRoots)
+
+            if (stillConfirm == null && stopDisabled) {
+                val msg = if (confirmRetryCount > 0) {
+                    "Discord принудительно остановлен (повторный ОК)"
+                } else {
+                    "Discord принудительно остановлен"
+                }
+                finishStopAndMaybeRelock(msg)
+                return@Runnable
+            }
+
+            if (stillConfirm == null) {
+                // Dialog disappeared, wait briefly for App Info screen to refresh Force Stop button state
+                if (confirmRetryCount < 3) {
+                    confirmRetryCount++
+                    scheduleConfirmVerification(delayMs = 300L)
+                } else {
+                    // Fallback: dialog closed cleanly after OK click, avoid hanging forever
+                    finishStopAndMaybeRelock("Discord принудительно остановлен (диалог закрыт)")
+                }
+                return@Runnable
+            }
+
+            // Dialog is still open — retry clicking OK (using gesture tap on retry)
+            if (confirmRetryCount < 3) {
+                confirmRetryCount++
+                val retryTarget = findClickableSelfOrParent(stillConfirm) ?: stillConfirm
+                clickConfirmAndVerify(retryTarget)
             } else {
+                // Release confirmInProgress so polling can retry cleanly before armedUntilMs expires
                 confirmInProgress = false
             }
         }
+        verifyConfirmRunnable = r
+        handler.postDelayed(r, delayMs)
+    }
+
+    private fun isForceStopButtonDisabled(roots: List<AccessibilityNodeInfo>): Boolean {
+        val hasDiscordHeader = roots.any { r -> containsDiscordIdentity(r) }
+        if (!hasDiscordHeader) return false
+        val stopNode = findSafeForceStopButton(roots) ?: return false
+        val target = findClickableSelfOrParent(stopNode)
+        return !stopNode.isEnabled || (target != null && !target.isEnabled)
     }
 
     private fun finishStopAndMaybeRelock(logMessage: String) {
         if (KillerState.armedUntilMsCache == 0L) return
         val shouldRelock = KillerState.wasLockedBeforeKill(this)
-        confirmInProgress = false
+        clearStepTracking()
         cancelSafetyRunnables()
         KillerState.resetArm(this)
         KillerState.appendLog(this, logMessage)
@@ -652,14 +758,40 @@ class DiscordForceStopService : AccessibilityService() {
         return null
     }
 
+    private fun isSameAsStep0StopButton(node: AccessibilityNodeInfo): Boolean {
+        val vid = node.viewIdResourceName ?: ""
+        if (vid == "com.android.settings:id/button3" || vid == "com.android.settings:id/force_stop_button") {
+            return true
+        }
+        val clickable = findClickableSelfOrParent(node)
+        val candVid = clickable?.viewIdResourceName ?: vid
+        if (!stopClickedViewId.isNullOrEmpty() &&
+            candVid == stopClickedViewId &&
+            (stopClickedWindowId == -1 || node.windowId == stopClickedWindowId)
+        ) {
+            return true
+        }
+        val savedBounds = stopClickedBounds
+        if (savedBounds != null && (stopClickedWindowId == -1 || node.windowId == stopClickedWindowId)) {
+            val rect = Rect()
+            (clickable ?: node).getBoundsInScreen(rect)
+            if (!rect.isEmpty && rect == savedBounds) {
+                return true
+            }
+        }
+        return false
+    }
+
     private fun findConfirmDialogButton(roots: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
         val safeConfirmLabels = arrayOf("ок", "ok", "остановить", "force stop", "да", "yes")
+        val strictConfirmLabels = arrayOf("ок", "ok", "да", "yes")
         val forbidLabels = arrayOf("удал", "uninstall", "откл", "disable")
 
+        // Priority 1: Standard Android / AlertDialog positive button (android:id/button1)
         for (root in roots) {
             val dialogButtons = root.findAccessibilityNodeInfosByViewId("android:id/button1")
             val vis = dialogButtons?.firstOrNull { btn ->
-                if (!btn.isVisibleToUser) return@firstOrNull false
+                if (!btn.isVisibleToUser || isSameAsStep0StopButton(btn)) return@firstOrNull false
                 val lbl = (btn.text?.toString() ?: btn.contentDescription?.toString() ?: "").trim().lowercase()
                 lbl.isNotEmpty() &&
                     safeConfirmLabels.any { lbl == it || lbl.contains(it) } &&
@@ -667,19 +799,21 @@ class DiscordForceStopService : AccessibilityService() {
             }
             if (vis != null) return vis
         }
-        val texts = arrayOf("ОК", "OK", "Остановить", "Force stop")
+
+        // Priority 2: Exact confirmation label ("ОК"/"OK"/"Да"/"Yes") or any safe label in a DIFFERENT window (floating dialog)
         for (root in roots) {
-            for (txt in texts) {
+            val isFloatingDialogWindow = stopClickedWindowId != -1 && root.windowId != stopClickedWindowId
+            val allowedLabels = if (isFloatingDialogWindow) safeConfirmLabels else strictConfirmLabels
+
+            for (txt in allowedLabels) {
                 val nodes = root.findAccessibilityNodeInfosByText(txt) ?: continue
                 for (n in nodes) {
-                    if (!n.isVisibleToUser) continue
-                    val vid = n.viewIdResourceName ?: ""
-                    if (vid == "com.android.settings:id/button3" || vid == "com.android.settings:id/force_stop_button") {
-                        continue
-                    }
-                    val label = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
-                    if (label.equals(txt, ignoreCase = true) && n.isClickable) {
-                        return n
+                    if (!n.isVisibleToUser || isSameAsStep0StopButton(n)) continue
+                    val target = findClickableSelfOrParent(n) ?: continue
+                    if (!target.isClickable || isSameAsStep0StopButton(target)) continue
+                    val label = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim().lowercase()
+                    if (label == txt && forbidLabels.none { label.contains(it) }) {
+                        return target
                     }
                 }
             }

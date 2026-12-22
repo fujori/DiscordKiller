@@ -2,6 +2,7 @@
 *.iml
 .gradle/
 .gradle-local/
+.gradle-home/
 local.properties
 .idea/
 build/

@@ -22,7 +22,7 @@
 
 ## Установка с телефона (без ПК и без ADB)
 
-1. Откройте раздел **Releases** в этом репозитории и скачайте файл **`DiscordKiller-v1.1.1-release.apk`** (или более новую версию) прямо на телефон.
+1. Откройте раздел **Releases** в этом репозитории и скачайте файл **`DiscordKiller-v1.1.2-release.apk`** (или более новую версию) прямо на телефон.
 2. Запустите скачанный APK.
 3. **Если Samsung блокирует установку:**
    - Перейдите в **Настройки → Безопасность и конфиденциальность → Автоблокировка** (Auto Blocker).
@@ -115,4 +115,4 @@ gradle bundleRelease
 - **Level 2 (`AccessibilityService`, optional)**: stays idle (0% background overhead) until triggered; optionally wakes the screen, enters a locally encrypted (Android Keystore AES-GCM) PIN/password, taps **Force stop → OK**, and re-locks the device.
 - **Privacy & Releases**: official builds are signed **`release`** APKs (`debuggable=false`), no `INTERNET` permission, `allowBackup="false"`, zero telemetry, published with `SHA-256` checksums. Pattern locks are not supported.
 - **Disclaimer**: created for personal automation on your own device; not affiliated with Discord Inc. or Samsung Electronics; provided "AS IS" without warranty under the MIT License.
-- **Install**: download `DiscordKiller-v1.1.1-release.apk` from **Releases**, allow restricted settings if prompted on Android 13+, enable both services + battery Unrestricted / exact alarms / overlay, and test with the built-in 10-second screen-off button.
+- **Install**: download `DiscordKiller-v1.1.2-release.apk` from **Releases**, allow restricted settings if prompted on Android 13+, enable both services + battery Unrestricted / exact alarms / overlay, and test with the built-in 10-second screen-off button.
